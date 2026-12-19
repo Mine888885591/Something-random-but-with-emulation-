@@ -20,7 +20,7 @@ jobs:
 
       - name: Inspect structure
         run: |
-          echo "=== WINEHUB CHECK ==="
+          echo "=== WINHUB CHECK ==="
           ls -la winehub_src
           ls -la winehub_src/app/src/main/java/com/example || true
           echo "=== DROIDDECK SETTINGS ==="
