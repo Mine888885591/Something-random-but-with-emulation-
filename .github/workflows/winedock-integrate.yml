@@ -14,77 +14,53 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: main
+          fetch-depth: 0
 
-      - name: Checkout private winhub
+      - name: Checkout private winhub repo
         uses: actions/checkout@v4
         with:
           repository: Mine888885591/winhub
           token: ${{ secrets.WINEDOCK_TOKEN }}
           path: winhub_src
-          persist-credentials: false
+          fetch-depth: 1
 
-      - name: Integrate WineDock as :winedock_ui
+      - name: Create winedock-unified branch and integrate module
         run: |
-          python3 - << 'PY'
-          import os, re, shutil, pathlib
+          set -euo pipefail
 
-          root = pathlib.Path(".")
-          src_main = root / "winhub_src/app/src/main"
-          mod = root / "winedock_ui"
+          git checkout -B winedock-unified origin/main
 
-          if not (src_main / "java/com/example/MainActivity.kt").is_file():
-              raise SystemExit("No se encontró MainActivity.kt en winhub_src")
+          rm -rf winedock_ui
+          mkdir -p winedock_ui/src/main
+          cp -r winhub_src/app/src/main/. winedock_ui/src/main/
 
-          if mod.exists():
-              shutil.rmtree(mod)
-          (mod / "src/main/java").mkdir(parents=True)
-          (mod / "src/main/res").mkdir(parents=True)
+          # Limpiar recursos o archivos que chocan o no deben ir al repo público
+          rm -rf winedock_ui/src/main/res/mipmap* \
+                 winedock_ui/src/main/res/xml \
+                 winedock_ui/src/main/AndroidManifest.xml \
+                 winedock_ui/src/main/assets/.env* \
+                 winedock_ui/src/main/res/drawable/ic_launcher* \
+                 winedock_ui/src/main/res/drawable-*/ic_launcher*
+          find winedock_ui -type f \( -name ".env*" -o -name "google-services.json" -o -name "*.jks" -o -name "*.keystore" -o -name "*.p12" \) -delete
 
-          # Copiar solo código Kotlin y recursos (sin mipmap, iconos launcher ni secretos)
-          shutil.copytree(src_main / "java", mod / "src/main/java", dirs_exist_ok=True)
-          for item in (src_main / "res").iterdir():
-              if item.name.startswith("mipmap") or item.name == "xml":
-                  continue
-              dest = mod / "src/main/res" / item.name
-              if item.is_dir():
-                  shutil.copytree(
-                      item,
-                      dest,
-                      dirs_exist_ok=True,
-                      ignore=shutil.ignore_patterns("ic_launcher*")
-                  )
+          # Quitar app_name de :winedock_ui para evitar conflicto con :app
+          if [ -f winedock_ui/src/main/res/values/strings.xml ]; then
+            sed -i '/name="app_name"/d' winedock_ui/src/main/res/values/strings.xml
+          fi
 
-          # Quitar app_name duplicado para no chocar con DroidDeck
-          strings_xml = mod / "src/main/res/values/strings.xml"
-          if strings_xml.is_file():
-              txt = strings_xml.read_text(encoding="utf-8")
-              txt = re.sub(r'\s*<string name="app_name">.*?</string>', '', txt)
-              strings_xml.write_text(txt, encoding="utf-8")
+          # Asegurar que WineDockBridge apunte a la actividad real de DroidDeck
+          BRIDGE="winedock_ui/src/main/java/com/example/util/WineDockBridge.kt"
+          if [ -f "$BRIDGE" ]; then
+            sed -i 's|const val DROIDDECK_MAIN_ACTIVITY = "com.droiddeck.launcher.MainActivity"|const val DROIDDECK_MAIN_ACTIVITY = "com.droiddeck.launcher.FrontEndActivity"|g' "$BRIDGE"
+          fi
 
-          # Asegurar que WineDockBridge apunte a FrontEndActivity (real target detrás de .MainActivity)
-          bridge = mod / "src/main/java/com/example/util/WineDockBridge.kt"
-          if bridge.is_file():
-              btxt = bridge.read_text(encoding="utf-8")
-              btxt = btxt.replace(
-                  'const val DROIDDECK_MAIN_ACTIVITY = "com.droiddeck.launcher.MainActivity"',
-                  'const val DROIDDECK_MAIN_ACTIVITY = "com.droiddeck.launcher.FrontEndActivity"'
-              )
-              bridge.write_text(btxt, encoding="utf-8")
-
-          # Manifest mínimo del módulo :winedock_ui (WineDock como LAUNCHER principal)
-          (mod / "src/main/AndroidManifest.xml").write_text("""<?xml version="1.0" encoding="utf-8"?>
+          # Manifest del módulo librería :winedock_ui
+          cat > winedock_ui/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <queries>
-                  <package android:name="com.winlator" />
-                  <intent>
-                      <action android:name="android.intent.action.VIEW" />
-                      <data android:scheme="steam" />
-                  </intent>
-              </queries>
               <application>
                   <activity
                       android:name="com.example.MainActivity"
-                      android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation"
                       android:exported="true"
                       android:label="WineDock"
                       android:theme="@style/Theme.WineDock"
@@ -96,10 +72,11 @@ jobs:
                   </activity>
               </application>
           </manifest>
-          """, encoding="utf-8")
+          EOF
 
-          # build.gradle compatible con AGP 8.8.0 / Kotlin 2.1.0 / compileSdk 34 / material3 1.2.0
-          (mod / "build.gradle").write_text("""plugins {
+          # build.gradle compatible con DroidDeck (AGP 8.8.0 / Kotlin 2.1.0 / compileSdk 34)
+          cat > winedock_ui/build.gradle <<'EOF'
+          plugins {
               id 'com.android.library'
           }
           apply plugin: 'kotlin-android'
@@ -112,6 +89,7 @@ jobs:
 
               defaultConfig {
                   minSdk 26
+                  consumerProguardFiles 'consumer-rules.pro'
               }
 
               compileOptions {
@@ -133,20 +111,28 @@ jobs:
               implementation 'androidx.compose.ui:ui'
               implementation 'androidx.compose.ui:ui-graphics'
               implementation 'androidx.compose.ui:ui-tooling-preview'
+              implementation 'androidx.compose.material:material-icons-core'
+              implementation 'androidx.compose.material:material-icons-extended'
               implementation('androidx.compose.material3:material3') {
                   version { strictly '1.2.0' }
               }
-              implementation 'androidx.compose.material:material-icons-core'
-              implementation 'androidx.compose.material:material-icons-extended'
-              implementation 'androidx.activity:activity-compose:1.8.2'
+              constraints {
+                  implementation('androidx.compose.material3:material3-android') {
+                      version { strictly '1.2.0' }
+                  }
+              }
+
               implementation 'androidx.core:core-ktx:1.13.1'
+              implementation 'androidx.activity:activity-compose:1.8.2'
               implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.8.7'
               implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.8.7'
               implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7'
               implementation 'androidx.datastore:datastore-preferences:1.1.1'
+
               implementation 'androidx.room:room-runtime:2.6.1'
               implementation 'androidx.room:room-ktx:2.6.1'
               ksp 'androidx.room:room-compiler:2.6.1'
+
               implementation 'io.coil-kt:coil-compose:2.6.0'
               implementation 'com.squareup.retrofit2:retrofit:2.11.0'
               implementation 'com.squareup.retrofit2:converter-moshi:2.11.0'
@@ -156,71 +142,61 @@ jobs:
               implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
               implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3'
           }
-          """, encoding="utf-8")
+          EOF
 
-          # 1) settings.gradle
-          sfile = root / "settings.gradle"
-          stxt = sfile.read_text(encoding="utf-8")
-          if "':winedock_ui'" not in stxt:
-              new_stxt = stxt.replace(
+          touch winedock_ui/consumer-rules.pro
+
+          # Parchear settings.gradle, build.gradle raíz, app/build.gradle y AndroidManifest.xml
+          python3 - <<'PYEOF'
+          from pathlib import Path
+          import re
+
+          # settings.gradle
+          p = Path("settings.gradle")
+          s = p.read_text(encoding="utf-8")
+          if "':winedock_ui'" not in s:
+              s = s.replace(
                   "if (!xrCoreOnly) include ':app', ':shortcuts'",
                   "if (!xrCoreOnly) include ':app', ':shortcuts', ':winedock_ui'"
               )
-              if new_stxt == stxt:
-                  raise SystemExit("No se pudo parchear settings.gradle")
-              sfile.write_text(new_stxt, encoding="utf-8")
+              p.write_text(s, encoding="utf-8")
 
-          # 2) build.gradle raíz (KSP 2.1.0-1.0.29)
-          rfile = root / "build.gradle"
-          rtxt = rfile.read_text(encoding="utf-8")
-          if "ksp.gradle.plugin" not in rtxt:
-              target = "classpath 'org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.1.0'"
-              if target not in rtxt:
-                  raise SystemExit("No se pudo parchear build.gradle raíz")
-              rtxt = rtxt.replace(
-                  target,
-                  target + "\n            classpath 'com.google.devtools.ksp:com.google.devtools.ksp.gradle.plugin:2.1.0-1.0.29'"
+          # root build.gradle (añadir KSP classpath)
+          p = Path("build.gradle")
+          s = p.read_text(encoding="utf-8")
+          if "symbol-processing-gradle-plugin" not in s and "com.google.devtools.ksp" not in s:
+              s = s.replace(
+                  "classpath 'org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.1.0'",
+                  "classpath 'org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.1.0'\n            classpath 'com.google.devtools.ksp:com.google.devtools.ksp.gradle.plugin:2.1.0-1.0.29'"
               )
-              rfile.write_text(rtxt, encoding="utf-8")
+              p.write_text(s, encoding="utf-8")
 
-          # 3) app/build.gradle
-          afile = root / "app/build.gradle"
-          atxt = afile.read_text(encoding="utf-8")
-          if "project(':winedock_ui')" not in atxt:
-              target = "implementation project(':xr-core')"
-              if target not in atxt:
-                  raise SystemExit("No se pudo parchear app/build.gradle")
-              atxt = atxt.replace(
-                  target,
-                  target + "\n    implementation project(':winedock_ui')"
+          # app/build.gradle (añadir dependencia a :winedock_ui)
+          p = Path("app/build.gradle")
+          s = p.read_text(encoding="utf-8")
+          if "project(':winedock_ui')" not in s:
+              s = s.replace(
+                  "implementation project(':xr-core')",
+                  "implementation project(':xr-core')\n    implementation project(':winedock_ui')"
               )
-              afile.write_text(atxt, encoding="utf-8")
+              p.write_text(s, encoding="utf-8")
 
-          # 4) Quitar solo LAUNCHER del alias .MainActivity en DroidDeck (evita doble icono)
-          mfile = root / "app/src/main/AndroidManifest.xml"
-          mtxt = mfile.read_text(encoding="utf-8")
-          def strip_launcher(match):
-              block = match.group(0)
-              return re.sub(r'\s*<category android:name="android\.intent\.category\.LAUNCHER"\s*/>', '', block)
-          new_mtxt, count = re.subn(
-              r'<activity-alias[^>]*android:name="\.MainActivity"[^>]*>.*?</activity-alias>',
-              strip_launcher,
-              mtxt,
-              flags=re.DOTALL
-          )
+          # app/src/main/AndroidManifest.xml (quitar LAUNCHER de .MainActivity alias)
+          p = Path("app/src/main/AndroidManifest.xml")
+          s = p.read_text(encoding="utf-8")
+          pattern = r'(<activity-alias[^>]*android:name="\.MainActivity"[^>]*>.*?)(\s*<category android:name="android\.intent\.category\.LAUNCHER" />)(.*?</activity-alias>)'
+          s_new, count = re.subn(pattern, r'\1\3', s, flags=re.DOTALL)
           if count == 0:
-              raise SystemExit("No se encontró el alias .MainActivity en AndroidManifest.xml")
-          mfile.write_text(new_mtxt, encoding="utf-8")
+              raise SystemExit("No se encontró LAUNCHER en .MainActivity alias")
+          p.write_text(s_new, encoding="utf-8")
+          PYEOF
 
-          print("OK: Integración :winedock_ui aplicada (variants.txt intacto).")
-          PY
-
-      - name: Remove temp clone and push winedock-unified branch
-        run: |
+          # Borrar copia temporal de winhub antes de hacer commit
           rm -rf winhub_src
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -B winedock-unified
+
+          git config user.name "Mine888885591"
+          git config user.email "Mine888885591@users.noreply.github.com"
+
           git add -A
-          git commit -m "Integrate WineDock UI as main launcher (:winedock_ui)" || echo "Sin cambios nuevos"
-          git push -u origin winedock-unified --force
+          git commit -m "Integrate WineDock UI as main launcher (:winedock_ui)"
+          git push --force origin winedock-unified
