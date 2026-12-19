@@ -10,19 +10,19 @@ jobs:
       - name: Checkout DroidDeck fork
         uses: actions/checkout@v4
 
-      - name: Checkout private winehub
+      - name: Checkout private winhub
         uses: actions/checkout@v4
         with:
-          repository: Mine888885591/winehub
+          repository: Mine888885591/winhub
           token: ${{ secrets.WINEDOCK_TOKEN }}
-          path: winehub_src
+          path: winhub_src
           persist-credentials: false
 
       - name: Inspect structure
         run: |
           echo "=== WINHUB CHECK ==="
-          ls -la winehub_src
-          ls -la winehub_src/app/src/main/java/com/example || true
+          ls -la winhub_src
+          ls -la winhub_src/app/src/main/java/com/example || true
           echo "=== DROIDDECK SETTINGS ==="
           cat settings.gradle* || true
           echo "=== DROIDDECK ROOT BUILD ==="
