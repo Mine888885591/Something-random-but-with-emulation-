@@ -1,0 +1,7 @@
+<resources>
+    <string name="nav_home">Inicio</string>
+    <string name="nav_library">Biblioteca</string>
+    <string name="nav_desktop">Escritorio</string>
+    <string name="nav_catalog">Catálogo</string>
+    <string name="nav_tools">Steam/APK</string>
+</resources>
