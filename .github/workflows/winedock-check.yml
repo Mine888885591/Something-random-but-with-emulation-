@@ -1,0 +1,37 @@
+name: WineDock Check
+
+on:
+  workflow_dispatch:
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout DroidDeck fork
+        uses: actions/checkout@v4
+
+      - name: Checkout private winhub
+        uses: actions/checkout@v4
+        with:
+          repository: Mine888885591/winhub
+          token: ${{ secrets.WINEDOCK_TOKEN }}
+          path: winhub_src
+          persist-credentials: false
+
+      - name: Inspect structure
+        run: |
+          echo "=== WINHUB CHECK ==="
+          ls -la winhub_src
+          ls -la winhub_src/app/src/main/java/com/example || true
+          echo "=== DROIDDECK SETTINGS ==="
+          cat settings.gradle* || true
+          echo "=== DROIDDECK ROOT BUILD ==="
+          cat build.gradle* || true
+          echo "=== DROIDDECK APP BUILD ==="
+          cat app/build.gradle* || true
+          echo "=== DROIDDECK MANIFEST ==="
+          cat app/src/main/AndroidManifest.xml || true
+          echo "=== VARIANTS ==="
+          cat tools/release/variants.txt || true
+          echo "=== GRADLE WRAPPER ==="
+          cat gradle/wrapper/gradle-wrapper.properties || true
